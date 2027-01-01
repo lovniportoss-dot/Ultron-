@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://generativelanguage.googleapis.com; media-src blob:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#170807"><title>Ultron</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box;margin:0}
+body{background:radial-gradient(circle at 50% 25%,#3a100c,#170807 70%);color:#f3b9ac;font:16px system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column;gap:8px;padding:10px}
+[hidden]{display:none!important}header{display:flex;justify-content:space-between;align-items:center}h1{font-size:20px;letter-spacing:4px;color:#ffe1da}
+button,input{font:inherit;color:#f3b9ac;background:#3a1310;border:1px solid #8e3128;border-radius:8px;padding:10px 12px;min-width:0}
+a{color:#ff9a6b}.row{display:flex;gap:6px;flex-wrap:wrap}.row input{flex:1}
+#app,#lock{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}#lock{justify-content:center}
+#core{align-self:center;width:130px;height:130px;flex:none;border-radius:50%;border:3px solid #ff4b36;border-right-color:transparent;box-shadow:0 0 30px #ff4b36,inset 0 0 40px #ff4b36;animation:t 5s linear infinite}
+#core.on{animation-duration:.8s}@keyframes t{to{transform:rotate(360deg)}}
+#state{text-align:center;color:#ff9a6b}#log{flex:1;overflow:auto;scrollbar-width:none;border:1px solid #8e3128;border-radius:8px;padding:8px;background:#240d0bcc}
+#log p{margin-bottom:6px;overflow-wrap:anywhere}#log b{color:#ff4b36}#talk{padding:16px;font-size:20px;border-color:#ff4b36;box-shadow:0 0 14px #ff4b3670}.on2{background:#7a241c;color:#fff}
+</style></head><body>
+<header><h1>U·L·T·R·O·N</h1><span id="clock"></span><button id="lockb" hidden>🔒</button></header>
+<div id="lock"><p id="lmsg"></p><input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Code (6 chiffres minimum)"><input id="key" type="password" autocomplete="off" placeholder="Clé API Gemini"><button id="enter">Entrer</button><button id="reset">Tout effacer</button></div>
+<div id="app" hidden>
+<div id="core"></div><div id="state">Prêt</div><div id="log"></div>
+<button id="talk">🎙 Parler</button>
+<div class="row"><input id="msg" placeholder="Écris une commande…"><button id="send">➤</button></div>
+<div class="row" id="tiles"></div>
+<div class="row"><button id="add">+ Raccourci</button><button id="del">− Raccourci</button><button id="music">🎵 Musique</button><button id="pause">⏯</button><button id="always">Écoute continue : non</button></div>
+<input type="file" id="files" accept="audio/*" multiple hidden><audio id="player"></audio>
+</div>
+<script>
+const $=s=>document.querySelector(s),P=$('#player');
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem('um_'+k))??d}catch{return d}},save=(k,v)=>localStorage.setItem('um_'+k,JSON.stringify(v));
+let cle='',tracks=[],cur=0,veille=false,continu=false,rec=null,parle=false,essais=0,cache=0,session=0;
+let cuts=load('cuts',[{n:'YouTube',c:'https://youtube.com'},{n:'Spotify',c:'spotify:'}]);
+const norm=s=>s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/[^a-z0-9]+/g,' ').trim();
+/* Coffre : la clé est chiffrée avec ton code, le code n'est jamais enregistré */
+const b64=u=>btoa(String.fromCharCode(...new Uint8Array(u))),bin=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function deriver(pin,sel){const b=await crypto.subtle.importKey('raw',new TextEncoder().encode(pin),'PBKDF2',false,['deriveKey']);
+return crypto.subtle.deriveKey({name:'PBKDF2',salt:sel,iterations:600000,hash:'SHA-256'},b,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+function ecranVerrou(){const neuf=!load('coffre');$('#app').hidden=true;$('#lockb').hidden=true;$('#lock').hidden=false;$('#key').hidden=!neuf;$('#reset').hidden=neuf;
+$('#lmsg').textContent=neuf?'Première fois : choisis un code et colle ta clé Gemini.':'Entre ton code.';$('#pin').value=$('#key').value=''}
+function verrouiller(){session++;cle='';continu=false;ecoute();try{rec?.abort()}catch{}speechSynthesis.cancel();$('#log').textContent='';ecranVerrou()}
+$('#enter').onclick=async()=>{const pin=$('#pin').value,coffre=load('coffre'),E=$('#enter');E.disabled=true;
+try{if(!coffre){const k=$('#key').value.trim();if(pin.length<6||!k){$('#lmsg').textContent='Code de 6 chiffres minimum et clé obligatoire.';return}
+const sel=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12));
+save('coffre',{sel:b64(sel),iv:b64(iv),d:b64(await crypto.subtle.encrypt({name:'AES-GCM',iv},await deriver(pin,sel),new TextEncoder().encode(k)))});cle=k}
+else{try{cle=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:bin(coffre.iv)},await deriver(pin,bin(coffre.sel)),bin(coffre.d)))}
+catch{essais++;$('#lmsg').textContent='Code faux.';await new Promise(r=>setTimeout(r,Math.min(essais*2000,30000)));return}}
+essais=0;speechSynthesis.speak(new SpeechSynthesisUtterance(''));$('#lock').hidden=true;$('#app').hidden=false;$('#lockb').hidden=false;$('#pin').value=$('#key').value='';dire('Ultron','Système prêt.')}
+finally{E.disabled=false}};
+$('#reset').onclick=()=>{if(confirm('Effacer la clé et les raccourcis ?')){localStorage.removeItem('um_coffre');localStorage.removeItem('um_cuts');location.reload()}};
+$('#lockb').onclick=verrouiller;
+/* retour après 2 minutes ailleurs = code redemandé */
+document.addEventListener('visibilitychange',()=>{if(document.hidden){cache=Date.now();try{rec?.abort()}catch{}}else if(cle&&cache&&Date.now()-cache>120000)verrouiller();else if(continu)ecouter()});
+function dire(qui,t){const p=document.createElement('p'),b=document.createElement('b');b.textContent=qui+' : ';p.append(b,t);$('#log').append(p);$('#log').scrollTop=1e9;return p}
+function reply(t){dire('Ultron',t);const u=new SpeechSynthesisUtterance(t);u.lang='fr-FR';u.pitch=.6;parle=true;try{rec?.abort()}catch{}
+$('#core').classList.add('on');u.onend=u.onerror=()=>{parle=false;$('#core').classList.remove('on');if(continu)ecouter()};speechSynthesis.speak(u)}
+/* Musique et raccourcis */
+function jouer(i){if(!tracks.length){$('#files').click();return reply('Choisis tes musiques avec le bouton Musique.')}cur=(i+tracks.length)%tracks.length;P.src=tracks[cur].src;P.play().catch(()=>dire('Ultron','Appuie sur ⏯ pour lancer.'));$('#state').textContent=tracks[cur].nom}
+$('#music').onclick=()=>$('#files').click();$('#files').onchange=e=>{tracks=[...e.target.files].map(f=>({nom:f.name,src:URL.createObjectURL(f)}));if(tracks.length)jouer(0)};
+P.onended=()=>jouer(cur+1);$('#pause').onclick=()=>!P.src?jouer(0):P.paused?P.play():P.pause();
+const permis=c=>/^(https:\/\/|spotify:|mailto:)/i.test(c);
+function ouvrir(c){if(!permis(c.c))return reply('Adresse refusée.');const a=document.createElement('a');a.href=c.c;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Ouvrir '+c.n;
+dire('Ultron','').append(a);a.click()}
+function tiles(){save('cuts',cuts);$('#tiles').textContent='';for(const c of cuts){const b=document.createElement('button');b.textContent=c.n;b.onclick=()=>ouvrir(c);$('#tiles').append(b)}}
+$('#add').onclick=()=>{const n=prompt('Nom du raccourci'),c=n&&prompt('Adresse (https://…)','https://');if(c&&permis(c)){cuts.push({n,c});tiles()}else if(c)alert('Seules les adresses https, spotify et mailto sont acceptées.')};
+$('#del').onclick=()=>{const n=prompt('Nom du raccourci à retirer');if(n){cuts=cuts.filter(c=>norm(c.n)!==norm(n));tiles()}};tiles();
+/* Commandes */
+async function handle(q){if(!cle)return;dire('Toi',q);const n=norm(q);
+if(/(mode|en) veille/.test(n)){veille=true;$('#state').textContent='En veille… dis « Ultron »';return reply('Mode veille.')}
+if(/^(eteins toi|ferme toi|fermeture|extinction|verrouille( toi)?)$/.test(n))return verrouiller();
+if(/^(pause|stop|arrete)\b/.test(n)){P.pause();return reply('Musique en pause.')}
+if(/\bsuivante?$/.test(n)&&tracks.length)return jouer(cur+1);if(/\bprecedente?$/.test(n)&&tracks.length)return jouer(cur-1);
+if(/^(remets|mets|lance|joue)( moi)? (la |de la |ma )?(musique|playlist)$/.test(n))return jouer(cur);
+const c=/\bouvre\b/.test(n)&&cuts.find(c=>(' '+n+' ').includes(' '+norm(c.n)+' '));if(c){reply('J’ouvre '+c.n+'.');return ouvrir(c)}
+if(/quelle heure|^heure$/.test(n))return reply('Il est '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}));
+const s=session;$('#core').classList.add('on');
+try{const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent',{method:'POST',signal:AbortSignal.timeout(30000),headers:{'Content-Type':'application/json','x-goog-api-key':cle},
+body:JSON.stringify({systemInstruction:{parts:[{text:'Tu es Ultron, assistant personnel. Réponds en français, brièvement, sans markdown. Tu ne peux rien exécuter dans cette réponse : ne prétends jamais avoir fait une action.'}]},contents:[{parts:[{text:q}]}]})});
+const j=await r.json();if(s!==session)return;if(!r.ok){dire('Diagnostic',r.status+' : '+(j.error?.message||'').slice(0,200));return reply(r.status===429?'Quota Gemini atteint.':'Erreur Gemini, regarde le diagnostic.')}
+reply(j.candidates?.[0]?.content?.parts?.map(p=>p.text||'').join('')||'Je n’ai pas de réponse.')}
+catch(e){if(s!==session)return;dire('Diagnostic',e.message);reply('Pas de connexion à Gemini.')}finally{$('#core').classList.remove('on')}}
+const envoyer=()=>{const q=$('#msg').value.trim();if(q){$('#msg').value='';handle(q)}};$('#send').onclick=envoyer;$('#msg').onkeydown=e=>{if(e.key==='Enter')envoyer()};
+/* Voix */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+function ecouter(){if(!SR)return dire('Ultron','Voix indisponible : utilise Google Chrome.');if(!cle||parle||rec||document.hidden)return;
+const r=rec=new SR();r.lang='fr-FR';
+r.onresult=e=>{const t=e.results[0][0].transcript.trim();if(!continu){veille=false;return handle(t)}
+const m=t.match(/\b(?:h?ultr(?:on|one|om|an|o)|voltron|ultra)\b[\s,]*(.*)/i);if(!m)return;veille=false;$('#state').textContent='En écoute';m[1]?handle(m[1]):reply('Oui ?')};
+r.onerror=e=>{if(/not-allowed|service/.test(e.error)){continu=false;ecoute();dire('Ultron','Micro refusé.')}};
+r.onend=()=>{rec=null;$('#talk').classList.remove('on2');if(continu)setTimeout(ecouter,600)};
+$('#talk').classList.add('on2');try{r.start()}catch{rec=null}}
+const ecoute=()=>$('#always').textContent='Écoute continue : '+(continu?'oui':'non');
+$('#talk').onclick=()=>{speechSynthesis.cancel();parle=false;P.pause();ecouter()};
+$('#always').onclick=()=>{continu=!continu;veille=false;ecoute();if(continu)ecouter();else try{rec?.abort()}catch{}};
+setInterval(()=>$('#clock').textContent=new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}),1000);
+ecranVerrou();
+</script></body></html>
